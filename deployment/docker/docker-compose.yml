@@ -7,19 +7,17 @@ services:
     image: mongo:5.0
     restart: always
     hostname: forms-flow-forms-db
-    ports:
-      - '27018:27017'
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${FORMIO_DB_USERNAME:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${FORMIO_DB_PASSWORD:-changeme}
       MONGO_INITDB_DATABASE: ${FORMIO_DB_NAME:-formio}
     volumes:
       - ./../../forms-flow-forms/mongo_entrypoint/001_user.js:/docker-entrypoint-initdb.d/001_user.js:ro
-      - mongodb_data:/data/db/
-      - mongodb_logs:/var/log/mongodb/
+      - ./mongodb_data:/data/db/
+      - ./mongodb_logs:/var/log/mongodb/
       - ./mongodb/mongod.conf:/etc/mongod.conf
     networks:
-      - forms-flow-network
+      - isolated-network
 
   forms-flow-forms:
     container_name: forms-flow-forms
@@ -29,8 +27,6 @@ services:
     restart: always
     depends_on :
       - forms-flow-forms-db
-    ports:
-      - '3001:3001'
     # The application wants to download things to the local directory
     environment:
       DEBUG: formio:*
@@ -46,22 +42,23 @@ services:
     stdin_open: true # -i
     tty: true # -t
     networks:
-      - forms-flow-network
+      - ingress-network
+      - isolated-network
 
-  forms-flow-bpm-db:
-    image: postgres:latest
-    container_name: forms-flow-bpm-db
-    environment:
-      POSTGRES_USER: ${CAMUNDA_JDBC_USER:-admin}
-      POSTGRES_PASSWORD: ${CAMUNDA_JDBC_PASSWORD:-changeme}
-      POSTGRES_DB: ${CAMUNDA_JDBC_DB_NAME:-formsflow-bpm}
-    volumes:
-      - postgres_camunda:/var/lib/postgresql/data
-    ports:
-      - '5432:5432'
-    restart: always
-    networks:
-      - forms-flow-network
+  # forms-flow-bpm-db:
+  #   image: postgres:latest
+  #   container_name: forms-flow-bpm-db
+  #   environment:
+  #     POSTGRES_USER: ${CAMUNDA_JDBC_USER:-admin}
+  #     POSTGRES_PASSWORD: ${CAMUNDA_JDBC_PASSWORD:-changeme}
+  #     POSTGRES_DB: ${CAMUNDA_JDBC_DB_NAME:-formsflow-bpm}
+  #   volumes:
+  #     - postgres_camunda:/var/lib/postgresql/data
+  #   ports:
+  #     - '5432:5432'
+  #   restart: always
+  #   networks:
+  #     - ingress-network
 
   forms-flow-bpm:
     container_name: forms-flow-bpm
@@ -69,10 +66,8 @@ services:
       context: ./../../forms-flow-bpm/
       dockerfile: Dockerfile
     restart: always
-    depends_on :
-      - forms-flow-bpm-db
-    ports:
-      - '8000:8080'
+    # depends_on :
+    #   - forms-flow-bpm-db
     environment:
       - KEYCLOAK_URL=${KEYCLOAK_URL}
       - KEYCLOAK_URL_REALM=${KEYCLOAK_URL_REALM:-forms-flow-ai}
@@ -136,7 +131,7 @@ services:
       - CSS_INTEGRATION_ID=${CSS_INTEGRATION_ID:-}
       - USER_NAME_DISPLAY_CLAIM=${USER_NAME_DISPLAY_CLAIM:-}
     networks:
-      - forms-flow-network
+      - ingress-network
  
   forms-flow-web-root-config:
     container_name: forms-flow-web-root-config
@@ -194,34 +189,31 @@ services:
       - REACT_APP_USER_NAME_DISPLAY_CLAIM=${USER_NAME_DISPLAY_CLAIM:-}
       - REACT_APP_ENABLE_COMPACT_FORM_VIEW=${ENABLE_COMPACT_FORM_VIEW:-false}
       - REACT_APP_GRAPHQL_API_URL=${GRAPHQL_API_URL}      
-    ports:
-      - '3000:8080'
     tty: true
 
     networks:
-      - forms-flow-network
+      - ingress-network
 
-  forms-flow-webapi-db:
-    container_name: forms-flow-webapi-db
-    image: postgres:11
-    environment:
-      POSTGRES_USER: ${FORMSFLOW_API_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${FORMSFLOW_API_DB_PASSWORD:-changeme}
-      POSTGRES_DB: ${FORMSFLOW_API_DB_NAME:-webapi}
-    ports:
-      - '6432:5432'
-    restart: always
-    volumes:
-      - postgres_webapi:/var/lib/postgresql/data
-    networks:
-      - forms-flow-network
+  # forms-flow-webapi-db:
+  #   container_name: forms-flow-webapi-db
+  #   image: postgres:11
+  #   environment:
+  #     POSTGRES_USER: ${FORMSFLOW_API_DB_USER:-postgres}
+  #     POSTGRES_PASSWORD: ${FORMSFLOW_API_DB_PASSWORD:-changeme}
+  #     POSTGRES_DB: ${FORMSFLOW_API_DB_NAME:-webapi}
+  #   ports:
+  #     - '6432:5432'
+  #   restart: always
+  #   volumes:
+  #     - postgres_webapi:/var/lib/postgresql/data
+  #   networks:
+  #     - ingress-network
 
-  redis:
+  forms-flow-redis:
     image: "redis:alpine"
-    ports:
-      - "6379:6379"
+    container_name: forms-flow-redis
     networks:
-      - forms-flow-network
+      - isolated-network
 
   forms-flow-webapi:
     container_name: forms-flow-webapi
@@ -230,12 +222,9 @@ services:
       dockerfile: Dockerfile
     restart: always
     depends_on :
-      - forms-flow-webapi-db
       - forms-flow-forms
-      - redis
+      - forms-flow-redis
     entrypoint: "/wait-for-service.sh forms-flow-webapi-db:5432 -s -- ./entrypoint.sh"
-    ports:
-      - '5000:5000'
     volumes:
       - ./:/app:rw
     environment:
@@ -274,7 +263,7 @@ services:
       API_LOG_ROTATION_INTERVAL: ${API_LOG_ROTATION_INTERVAL:-1}
       API_LOG_BACKUP_COUNT: ${API_LOG_BACKUP_COUNT:-7}
       CONFIGURE_LOGS: ${CONFIGURE_LOGS:-true}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://forms-flow-redis:6379/0}
       FORMSFLOW_ADMIN_URL: ${FORMSFLOW_ADMIN_URL}
       SHARED_REALM: ${SHARED_REALM:-false}
       CSS_API_BASE_URL: ${CSS_API_BASE_URL:-}
@@ -291,7 +280,8 @@ services:
     stdin_open: true # -i
     tty: true # -t
     networks:
-      - forms-flow-network
+      - ingress-network
+      - isolated-network
 
   forms-flow-documents-api:
     container_name: forms-flow-documents-api
@@ -299,8 +289,6 @@ services:
       context: ./../../forms-flow-documents/
       dockerfile: Dockerfile
     restart: always
-    ports:
-      - '5006:5006'
     volumes:
       - ./:/app:rw
     environment:
@@ -329,15 +317,14 @@ services:
       API_LOG_ROTATION_INTERVAL: ${API_LOG_ROTATION_INTERVAL:-1}
       API_LOG_BACKUP_COUNT: ${API_LOG_BACKUP_COUNT:-7}
       CONFIGURE_LOGS: ${CONFIGURE_LOGS:-true}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://forms-flow-redis:6379/0}
       ENABLE_COMPACT_FORM_VIEW: ${ENABLE_COMPACT_FORM_VIEW:-false}
       CHROME_DRIVER_TIMEOUT: ${CHROME_DRIVER_TIMEOUT:-60}  # seconds
-
-
     stdin_open: true # -i
     tty: true # -t
     networks:
-      - forms-flow-network
+      - ingress-network
+      - isolated-network
 
   forms-flow-data-layer:
     container_name: forms-flow-data-layer
@@ -345,14 +332,12 @@ services:
       context: ./../../forms-flow-data-layer/
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - '5500:8000'
     volumes:
       - ./:/app:rw
     environment:
       DEBUG: ${FORMSFLOW_DATA_LAYER_DEBUG:-false}
       FORMSFLOW_DATA_LAYER_WORKERS: ${FORMSFLOW_DATA_LAYER_WORKERS:-4}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://forms-flow-redis:6379/0}
       MULTI_TENANCY_ENABLED: ${MULTI_TENANCY_ENABLED:-false}
       KEYCLOAK_ENABLE_CLIENT_AUTH: ${KEYCLOAK_ENABLE_CLIENT_AUTH:-false}
       KEYCLOAK_URL_REALM: ${KEYCLOAK_URL_REALM:-forms-flow-ai}
@@ -390,25 +375,18 @@ services:
       CAMUNDA_DB_NAME: ${CAMUNDA_DB_NAME:-formsflow-bpm}
       CAMUNDA_DB_OPTIONS: ${CAMUNDA_DB_OPTIONS}
     depends_on:
-      - forms-flow-webapi-db
       - forms-flow-forms
-      - forms-flow-bpm-db
       - forms-flow-forms-db
-      - redis
+      - forms-flow-redis
       - forms-flow-bpm
     stdin_open: true # -i
     tty: true # -t
     networks:
-      - forms-flow-network
+      - ingress-network
+      - isolated-network
 
 networks:
-  forms-flow-network:
-    driver: 'bridge'
-
-volumes:
-  mdb-data:
-  postgres:
-  postgres_camunda:
-  postgres_webapi:
-  mongodb_data:
-  mongodb_logs:
+  ingress-network:
+    external: true
+  isolated-network:
+    external: true
